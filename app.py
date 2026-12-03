@@ -3605,6 +3605,25 @@ def compute_all_python_ngs(excel_text, rules_text="", leftover_words=None):
             if '丼' in l_text and not any(k in ing(ds) for k in _RICE_KW):
                 day_ngs[ds].append('● 献立名に「丼」があるが材料に白米（ご飯）なし')
 
+        # ── 「ごはん」の材料欄（先頭の材料グループ）が米になっていない ────────
+        # （例：やまと西大寺KEC保育園様1/28「ごはん」の材料欄が「かぼちゃ」。
+        #   午後おやつの菜飯おにぎり用の白米が別にあるため、日全体の材料では
+        #   白米があるように見えて素通りしてしまう）
+        # 横並び形式（材料グループ有り）で、普段は先頭グループが米になっている園に限り、
+        # 外れ値の日だけを報告する（leave-one-out）。
+        _gohan_days = [
+            ds for ds in sorted_dates
+            if ing_groups(ds)
+            and any(re.sub(r'[（(].*?[）)]', '', i).strip() == 'ごはん' for i in lunch(ds).split('/'))
+        ]
+        _gohan_ok = {ds for ds in _gohan_days if any(k in ing_groups(ds)[0] for k in ['白米', '七分付き米', '七分づき米', '精白米'])}
+        for ds in _gohan_days:
+            if ds in _gohan_ok:
+                continue
+            others = [d for d in _gohan_days if d != ds]
+            if len(others) >= 2 and sum(d in _gohan_ok for d in others) / len(others) >= 0.85:
+                day_ngs[ds].append(f'● 「ごはん」の材料欄が白米になっていません（「{ing_groups(ds)[0].strip()}」）。記入ミスの可能性')
+
         # ── 材料に果物があるのに献立名に記載がない（逆方向の表記漏れ）─────
         # この園が普段「献立名に果物を明記する」運用かをファイル内で判定し、
         # その運用が支配的な場合にだけ外れ値（記載漏れ）として報告する。
