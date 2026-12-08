@@ -388,6 +388,8 @@ def _parse_structured(excel_text):
                 entries[current]['snack'] = line[4:].strip()
             elif line.startswith('単独材料:'):
                 entries[current]['isolated_ingredients'] = line[5:].strip()
+            elif line.startswith('栄養欄下材料:'):
+                entries[current]['below_nutrition'] = line[7:].strip()
             elif line.startswith('材料グループ:'):
                 entries[current]['ingredient_groups'] = line[7:].strip()
             elif line.startswith('材料:'):
@@ -1292,6 +1294,22 @@ def _excel_to_text_yamazaki(df, fname=""):
                         mats.append(v)
                 isolated = _find_isolated_items(cv, is_valid, mat_row, block_end, col_c + 1)
 
+            # 栄養価欄（エネルギー〜塩分）より下に材料が書かれていないか。
+            # 栄養価の下は印刷範囲外・確認の死角になりやすく、材料が抜けて見える
+            # （山崎幼稚園様1/29：ごま麩ラスクの白ごま・牛乳が栄養価の下に記載）
+            below_nutri = []
+            if mat_row is not None:
+                nutri_end = None
+                for r in range(mat_row, block_end):
+                    if cv(r, col_c).startswith('塩分'):
+                        nutri_end = r
+                        break
+                if nutri_end is not None:
+                    for r in range(nutri_end + 1, block_end):
+                        v = cv(r, col_c + 1)
+                        if is_valid(v):
+                            below_nutri.append(v)
+
             lines.append(f"【{date_label}】")
             if lunch:
                 lines.append(f"昼食: {' / '.join(lunch)}")
@@ -1301,6 +1319,8 @@ def _excel_to_text_yamazaki(df, fname=""):
                 lines.append(f"材料: {', '.join(mats)}")
             if isolated:
                 lines.append(f"単独材料: {', '.join(isolated)}")
+            if below_nutri:
+                lines.append(f"栄養欄下材料: {', '.join(below_nutri)}")
             lines.append("")
 
     return '\n'.join(lines)
@@ -3604,6 +3624,12 @@ def compute_all_python_ngs(excel_text, rules_text="", leftover_words=None):
             l_text = lunch(ds)
             if '丼' in l_text and not any(k in ing(ds) for k in _RICE_KW):
                 day_ngs[ds].append('● 献立名に「丼」があるが材料に白米（ご飯）なし')
+
+        # ── 栄養価欄より下に材料が書かれている（山崎幼稚園形式）──────────
+        for ds in sorted_dates:
+            below = entries[ds].get('below_nutrition', '')
+            if below:
+                day_ngs[ds].append(f'● 材料が栄養価欄（エネルギー〜塩分）より下に記載されています（{below}）。印刷範囲外・見落としの恐れ')
 
         # ── 「ごはん」の材料欄（先頭の材料グループ）が米になっていない ────────
         # （例：やまと西大寺KEC保育園様1/28「ごはん」の材料欄が「かぼちゃ」。
