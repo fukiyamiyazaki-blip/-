@@ -388,6 +388,8 @@ def _parse_structured(excel_text):
                 entries[current]['snack'] = line[4:].strip()
             elif line.startswith('単独材料:'):
                 entries[current]['isolated_ingredients'] = line[5:].strip()
+            elif line.startswith('非表示行材料:'):
+                entries[current]['hidden_row_ingredients'] = line[7:].strip()
             elif line.startswith('栄養欄下材料:'):
                 entries[current]['below_nutrition'] = line[7:].strip()
             elif line.startswith('材料グループ:'):
@@ -1203,7 +1205,7 @@ def _excel_to_text_mebaenomori(df):
     return '\n'.join(lines)
 
 
-def _excel_to_text_yamazaki(df, fname=""):
+def _excel_to_text_yamazaki(df, fname="", hidden_rows=None):
     """山崎幼稚園形式（横並び・2ブロック・3列/日・日付col_c/献立+材料col_c+1）→ 構造化テキスト"""
     n_rows, n_cols = df.shape
 
@@ -1298,6 +1300,13 @@ def _excel_to_text_yamazaki(df, fname=""):
             # 栄養価の下は印刷範囲外・確認の死角になりやすく、材料が抜けて見える
             # （山崎幼稚園様1/29：ごま麩ラスクの白ごま・牛乳が栄養価の下に記載）
             below_nutri = []
+            hidden_mats = []   # 非表示にされた行に入っている材料
+            if mat_row is not None and hidden_rows:
+                for r in range(mat_row, block_end):
+                    if r in hidden_rows:
+                        v = cv(r, col_c + 1)
+                        if is_valid(v):
+                            hidden_mats.append(v)
             if mat_row is not None:
                 nutri_end = None
                 for r in range(mat_row, block_end):
@@ -1321,6 +1330,8 @@ def _excel_to_text_yamazaki(df, fname=""):
                 lines.append(f"単独材料: {', '.join(isolated)}")
             if below_nutri:
                 lines.append(f"栄養欄下材料: {', '.join(below_nutri)}")
+            if hidden_mats:
+                lines.append(f"非表示行材料: {', '.join(hidden_mats)}")
             lines.append("")
 
     return '\n'.join(lines)
@@ -2232,6 +2243,23 @@ def get_sheet_names(uploaded_file):
         return []
 
 
+def _get_hidden_rows(uploaded_file, sheet_name):
+    """シートで非表示になっている行番号（0始まり）の集合を返す。読めなければ空集合。"""
+    try:
+        uploaded_file.seek(0)
+        data = uploaded_file.read()
+        uploaded_file.seek(0)
+        if uploaded_file.name.lower().endswith(".xls"):
+            import xlrd
+            sh = xlrd.open_workbook(file_contents=data, formatting_info=True).sheet_by_name(sheet_name)
+            return {r for r, ri in sh.rowinfo_map.items() if ri.hidden}
+        from openpyxl import load_workbook
+        ws = load_workbook(BytesIO(data))[sheet_name]
+        return {idx - 1 for idx, rd in ws.row_dimensions.items() if rd.hidden}
+    except Exception:
+        return set()
+
+
 def excel_to_text(uploaded_file, sheet_name):
     engine = "xlrd" if uploaded_file.name.lower().endswith(".xls") else "openpyxl"
     df = pd.read_excel(
@@ -2251,7 +2279,7 @@ def excel_to_text(uploaded_file, sheet_name):
     if fmt == 'yumehana':
         return _excel_to_text_yumehana(df, uploaded_file.name)
     if fmt == 'yamazaki':
-        return _excel_to_text_yamazaki(df, uploaded_file.name)
+        return _excel_to_text_yamazaki(df, uploaded_file.name, _get_hidden_rows(uploaded_file, sheet_name))
     if fmt == 'ayumi':
         return _excel_to_text_ayumi(df)
     if fmt == 'kyomachibori':
@@ -3624,6 +3652,14 @@ def compute_all_python_ngs(excel_text, rules_text="", leftover_words=None):
             l_text = lunch(ds)
             if '丼' in l_text and not any(k in ing(ds) for k in _RICE_KW):
                 day_ngs[ds].append('● 献立名に「丼」があるが材料に白米（ご飯）なし')
+
+        # ── 材料が非表示の行に入っている（山崎幼稚園形式）──────────────
+        # 非表示行は画面・印刷に出ず、材料が抜けているように見えてしまう
+        # （山崎幼稚園様1/29：ごま麩ラスクの白ごま・牛乳の行が非表示）
+        for ds in sorted_dates:
+            hid = entries[ds].get('hidden_row_ingredients', '')
+            if hid:
+                day_ngs[ds].append(f'● 材料が非表示の行に入っています（{hid}）。再表示して確認が必要')
 
         # ── 栄養価欄より下に材料が書かれている（山崎幼稚園形式）──────────
         for ds in sorted_dates:
