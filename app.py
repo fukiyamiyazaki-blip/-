@@ -3585,6 +3585,11 @@ def compute_all_python_ngs(excel_text, rules_text="", leftover_words=None):
             ('果物',             FRUIT_KW),
             ('フルーツヨーグルト', FRUIT_KW),
             ('フルーツポンチ', FRUIT_KW),
+            # 杏仁豆腐・杏仁フルーツは杏仁を使わず「牛乳＋イナアガー等」で作る運用
+            # （やすらぎ夢工房様1/4：杏仁フルーツの材料欄が空だった）
+            ('杏仁',     ['牛乳']),
+            ('杏仁',     ['寒天', 'イナアガー', 'アガー', 'ゼラチン']),
+            ('杏仁フルーツ', FRUIT_KW),
         ]
         for ds in sorted_dates:
             ls_text = lunch(ds) + ' ' + snack(ds)
